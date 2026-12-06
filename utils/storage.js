@@ -38,6 +38,10 @@ function s3() {
     client = new S3Client({
       region: process.env.STORAGE_REGION || 'auto',
       endpoint: process.env.STORAGE_ENDPOINT || undefined,
+      // Don't bake an automatic checksum into signed links: the browser uploads the real
+      // file later, so a checksum computed now (of nothing) would make R2 reject it.
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED',
       credentials: {
         accessKeyId: process.env.STORAGE_ACCESS_KEY_ID,
         secretAccessKey: process.env.STORAGE_SECRET_ACCESS_KEY,
