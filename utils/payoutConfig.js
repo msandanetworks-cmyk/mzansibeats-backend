@@ -8,9 +8,9 @@ module.exports = {
 
   PRODUCTS: {
     sim_bundle: { label: 'Mzansiway SIM data bundle', creatorPercent: 20, defaultDays: 30 },
-    pass_7d:    { label: 'MzansiBeats Pass - 7 days',  creatorPercent: 50, defaultDays: 7,  priceRand: 15 },
-    pass_30d:   { label: 'MzansiBeats Pass - 30 days', creatorPercent: 50, defaultDays: 30, priceRand: 60 },
-    admin:      { label: 'Free pass (staff/testing/app review)', creatorPercent: 0, defaultDays: 30 },
+    pass_7d:    { label: 'MzansiBeats Ticket - 7 days',  creatorPercent: 50, defaultDays: 7,  priceRand: 15 },
+    pass_30d:   { label: 'MzansiBeats Ticket - 30 days', creatorPercent: 50, defaultDays: 30, priceRand: 60 },
+    admin:      { label: 'Free ticket (staff/testing/app review)', creatorPercent: 0, defaultDays: 30 },
   },
 
   // Outside advertisers only (Mzansiway's own ads bring in no money, so pay nothing)

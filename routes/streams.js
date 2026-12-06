@@ -29,7 +29,7 @@ router.post('/start', requireUser, async (req, res) => {
     const now = new Date();
     const pass = await getActivePass(req.user.userId, now);
     if (cfg.REQUIRE_PASS && !pass) {
-      return res.status(402).json({ error: 'You need an active MzansiBeats Pass to stream', code: 'PASS_REQUIRED' });
+      return res.status(402).json({ error: 'You need an active MzansiBeats Ticket to stream', code: 'PASS_REQUIRED' });
     }
 
     await PlaySession.updateMany(
