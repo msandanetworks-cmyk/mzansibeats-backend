@@ -12,7 +12,7 @@ function signToken(user) {
   return jwt.sign(
     { userId: user._id, phoneNumber: user.phoneNumber, role: 'user' },
     process.env.JWT_SECRET,
-    { expiresIn: '30d' }
+    { expiresIn: '365d' }
   );
 }
 

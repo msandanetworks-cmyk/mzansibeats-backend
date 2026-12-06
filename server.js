@@ -8,11 +8,14 @@ const artistAuthRoutes = require('./routes/artistAuth');
 const trackRoutes = require('./routes/tracks');
 const artistRoutes = require('./routes/artists');
 const streamRoutes = require('./routes/streams');
+const passRoutes = require('./routes/pass');
+const reelRoutes = require('./routes/reels');
 
 const app = express();
 
 app.use(cors());
-app.use(express.json());
+// Keep the raw body so webhook signatures can be checked
+app.use(express.json({ verify: (req, res, buf) => { req.rawBody = buf.toString('utf8'); } }));
 
 app.get('/', (req, res) => res.json({ status: 'MzansiBeats API running' }));
 
@@ -21,6 +24,8 @@ app.use('/api/artist-auth', artistAuthRoutes);
 app.use('/api/tracks', trackRoutes);
 app.use('/api/artists', artistRoutes);
 app.use('/api/streams', streamRoutes);
+app.use('/api/pass', passRoutes);
+app.use('/api/reels', reelRoutes);
 
 const PORT = process.env.PORT || 3000;
 

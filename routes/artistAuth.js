@@ -48,7 +48,7 @@ router.post('/verify-otp', async (req, res) => {
     const token = jwt.sign(
       { artistId: artist._id, phoneNumber: artist.phoneNumber, role: 'artist' },
       process.env.JWT_SECRET,
-      { expiresIn: '30d' }
+      { expiresIn: '365d' }
     );
 
     res.json({ token, artist: { name: artist.name, isVerified: artist.isVerified } });

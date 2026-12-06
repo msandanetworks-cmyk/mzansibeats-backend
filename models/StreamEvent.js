@@ -8,6 +8,7 @@ const streamEventSchema = new mongoose.Schema({
   artistId: { type: mongoose.Schema.Types.ObjectId, ref: 'Artist', required: true, index: true },
   contentType: { type: String, enum: ['track', 'video', 'podcast'], default: 'track' },
   sessionId: { type: mongoose.Schema.Types.ObjectId, ref: 'PlaySession' },
+  purchaseId: { type: mongoose.Schema.Types.ObjectId, ref: 'Purchase', index: true },
   deviceId: { type: String, default: '' },
   source: { type: String, default: 'direct' },
 

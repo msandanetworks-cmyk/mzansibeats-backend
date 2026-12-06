@@ -8,14 +8,15 @@ const Artist = require('../models/Artist');
 const User = require('../models/User');
 const { requireUser } = require('../middleware/auth');
 const cfg = require('../utils/payoutConfig');
+const { getActivePass } = require('../utils/pass');
 
 const isId = (v) => mongoose.isValidObjectId(v);
 const dayKey = (d) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 // POST /api/streams/start   { trackId, source? }   header x-device-id (optional)
-// Call when playback starts. A phone plays one thing at a time, so any
-// other open session for this listener is closed right now.
+// Call when playback starts. Needs an active Pass (402 PASS_REQUIRED otherwise).
+// A phone plays one thing at a time, so any other open session is closed now.
 router.post('/start', requireUser, async (req, res) => {
   try {
     const { trackId, source } = req.body || {};
@@ -25,6 +26,11 @@ router.post('/start', requireUser, async (req, res) => {
     if (!track || !track.isPublished) return res.status(404).json({ error: 'Track not found' });
 
     const now = new Date();
+    const pass = await getActivePass(req.user.userId, now);
+    if (cfg.REQUIRE_PASS && !pass) {
+      return res.status(402).json({ error: 'You need an active MzansiBeats Pass to stream', code: 'PASS_REQUIRED' });
+    }
+
     await PlaySession.updateMany(
       { userId: req.user.userId, status: 'open' },
       { $set: { status: 'superseded', endedAt: now } }
@@ -34,6 +40,7 @@ router.post('/start', requireUser, async (req, res) => {
       userId: req.user.userId,
       trackId: track._id,
       artistId: track.artistId,
+      purchaseId: pass?._id,
       deviceId: String(req.headers['x-device-id'] || '').slice(0, 100),
       source: ['direct', 'reel', 'share'].includes(source) ? source : 'direct',
       startedAt: now,
@@ -47,9 +54,11 @@ router.post('/start', requireUser, async (req, res) => {
 });
 
 // Decide whether a finished play earns money, and why not if it doesn't.
-async function decidePayment({ userId, track, artist, creditedSeconds, now }) {
+// "Like buying a CD": a creator is paid once per item, per listener, per Pass.
+async function decidePayment({ userId, track, artist, purchaseId, creditedSeconds, now }) {
   const minSeconds = cfg.MIN_SECONDS[track.type] ?? 30;
   if (creditedSeconds < minSeconds) return { paid: false, reason: 'too_short' };
+  if (!purchaseId) return { paid: false, reason: 'unverified' };
 
   // Creator streaming their own content
   const user = await User.findById(userId).select('phoneNumber');
@@ -57,10 +66,10 @@ async function decidePayment({ userId, track, artist, creditedSeconds, now }) {
     return { paid: false, reason: 'self_stream' };
   }
 
-  // Only the first stream (or first per day) pays
-  const repeatQuery = { userId, trackId: track._id, paid: true };
-  if (!cfg.PAY_ONLY_FIRST_STREAM) repeatQuery.day = dayKey(now);
-  if (await StreamEvent.exists(repeatQuery)) return { paid: false, reason: 'repeat_stream' };
+  // Already paid for this item during this Pass
+  if (await StreamEvent.exists({ userId, trackId: track._id, purchaseId, paid: true })) {
+    return { paid: false, reason: 'repeat_stream' };
+  }
 
   // Daily cap per listener
   const [today] = await StreamEvent.aggregate([
@@ -102,7 +111,7 @@ router.post('/end', requireUser, async (req, res) => {
     await session.save();
 
     const decision = track
-      ? await decidePayment({ userId: req.user.userId, track, artist, creditedSeconds: credited, now })
+      ? await decidePayment({ userId: req.user.userId, track, artist, purchaseId: session.purchaseId, creditedSeconds: credited, now })
       : { paid: false, reason: 'unverified' };
 
     // Too-short plays are not stored at all (same as before)
@@ -116,6 +125,7 @@ router.post('/end', requireUser, async (req, res) => {
       artistId: session.artistId,
       contentType: track.type,
       sessionId: session._id,
+      purchaseId: session.purchaseId,
       deviceId: session.deviceId,
       source: session.source,
       durationPlayedSeconds: reported,

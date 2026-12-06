@@ -6,10 +6,11 @@ const { requireUser } = require('../middleware/auth');
 // GET /api/tracks — browse published tracks (with optional filters)
 router.get('/', requireUser, async (req, res) => {
   try {
-    const { genre, type, search, limit = 20, page = 1 } = req.query;
+    const { genre, type, category, search, limit = 20, page = 1 } = req.query;
     const filter = { isPublished: true };
     if (genre) filter.genre = genre;
     if (type) filter.type = type;
+    if (category) filter.category = category; // e.g. ?category=Faith
     if (search) filter.title = { $regex: search, $options: 'i' };
 
     const tracks = await Track.find(filter)
