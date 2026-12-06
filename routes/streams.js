@@ -9,6 +9,7 @@ const User = require('../models/User');
 const { requireUser } = require('../middleware/auth');
 const cfg = require('../utils/payoutConfig');
 const { getActivePass } = require('../utils/pass');
+const storage = require('../utils/storage');
 
 const isId = (v) => mongoose.isValidObjectId(v);
 const dayKey = (d) =>
@@ -46,7 +47,16 @@ router.post('/start', requireUser, async (req, res) => {
       startedAt: now,
     });
 
-    res.json({ sessionId: session._id });
+    // Private media: the play link is only handed out after the Pass check above
+    let playUrl = track.audioUrl || null;
+    if (track.audioKey) {
+      try { playUrl = await storage.signedReadUrl(track.audioKey); } catch (e) { playUrl = null; }
+    }
+    if (!playUrl) {
+      await PlaySession.updateOne({ _id: session._id }, { $set: { status: 'ended', endedAt: new Date() } });
+      return res.status(503).json({ error: 'This item cannot be played right now', code: 'MEDIA_UNAVAILABLE' });
+    }
+    res.json({ sessionId: session._id, playUrl, expiresInSeconds: storage.PLAY_LINK_SECONDS });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to start stream' });

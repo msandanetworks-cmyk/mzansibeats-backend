@@ -48,15 +48,27 @@ router.get('/dashboard/me', requireArtist, async (req, res) => {
   }
 });
 
-// PATCH /api/artists/me — update artist profile (name, bio, bank details)
+// PATCH /api/artists/me — update profile (name, bio, bank details)
+// Changing bank details sends the account back for checking before the next payout.
 router.patch('/me', requireArtist, async (req, res) => {
   try {
-    const { name, bio, bankAccountNumber, bankName, bankAccountHolder } = req.body;
-    const artist = await Artist.findByIdAndUpdate(
-      req.artist.artistId,
-      { name, bio, bankAccountNumber, bankName, bankAccountHolder },
-      { new: true }
-    );
+    const artist = await Artist.findById(req.artist.artistId);
+    if (!artist) return res.status(404).json({ error: 'Artist not found' });
+
+    const fields = ['name', 'bio', 'bankAccountNumber', 'bankName', 'bankAccountHolder'];
+    let bankChanged = false;
+    for (const f of fields) {
+      if (req.body?.[f] === undefined) continue;
+      const v = String(req.body[f]).trim();
+      if (f === 'name' && v.length < 2) return res.status(400).json({ error: 'Name too short' });
+      if (f.startsWith('bank') && v !== artist[f]) bankChanged = true;
+      artist[f] = v;
+    }
+    if (bankChanged && artist.bankAccountNumber && artist.bankAccountHolder) {
+      artist.verificationStatus = 'pending';
+      artist.isVerified = false;
+    }
+    await artist.save();
     res.json(artist);
   } catch (err) {
     res.status(500).json({ error: 'Failed to update profile' });

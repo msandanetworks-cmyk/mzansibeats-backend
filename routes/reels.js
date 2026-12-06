@@ -5,6 +5,7 @@ const Reel = require('../models/Reel');
 const Track = require('../models/Track');
 const { requireUser, requireArtist } = require('../middleware/auth');
 const cfg = require('../utils/payoutConfig');
+const storage = require('../utils/storage');
 
 const isId = (v) => mongoose.isValidObjectId(v);
 
@@ -14,12 +15,25 @@ router.get('/', requireUser, async (req, res) => {
   try {
     const page = Math.max(1, Number(req.query.page) || 1);
     const reels = await Reel.find({ isPublished: true })
-      .populate({ path: 'trackId', match: { isPublished: true }, select: 'title type audioUrl coverArtUrl category genre' })
+      .populate({ path: 'trackId', match: { isPublished: true }, select: 'title type audioKey audioUrl coverKey coverArtUrl category genre durationSeconds' })
       .populate('artistId', 'name profilePhotoUrl')
       .sort({ createdAt: -1 })
       .skip((page - 1) * 20)
       .limit(20);
-    res.json(reels.filter((r) => r.trackId)); // hide reels whose original is gone
+
+    // Reels are free, so each gets a 1-hour link to its media (the app only plays the clip part)
+    const out = [];
+    for (const r of reels) {
+      if (!r.trackId) continue; // original removed or not live
+      const t = r.trackId;
+      let clipUrl = t.audioUrl || null;
+      if (t.audioKey) {
+        try { clipUrl = await storage.signedReadUrl(t.audioKey, 60 * 60); } catch (e) { clipUrl = null; }
+      }
+      if (!clipUrl) continue;
+      out.push({ ...r.toJSON(), clipUrl, coverUrl: await storage.coverUrlFor(t) });
+    }
+    res.json(out);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to load reels' });

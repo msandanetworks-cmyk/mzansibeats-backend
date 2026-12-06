@@ -10,6 +10,8 @@ const artistRoutes = require('./routes/artists');
 const streamRoutes = require('./routes/streams');
 const passRoutes = require('./routes/pass');
 const reelRoutes = require('./routes/reels');
+const uploadRoutes = require('./routes/uploads');
+const adminRoutes = require('./routes/admin');
 
 const app = express();
 
@@ -26,6 +28,8 @@ app.use('/api/artists', artistRoutes);
 app.use('/api/streams', streamRoutes);
 app.use('/api/pass', passRoutes);
 app.use('/api/reels', reelRoutes);
+app.use('/api/uploads', uploadRoutes);
+app.use('/api/admin', adminRoutes);
 
 const PORT = process.env.PORT || 3000;
 
