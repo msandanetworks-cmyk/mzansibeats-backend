@@ -1,84 +1,208 @@
 const express = require('express');
 const router = express.Router();
+const mongoose = require('mongoose');
 const StreamEvent = require('../models/StreamEvent');
+const PlaySession = require('../models/PlaySession');
 const Track = require('../models/Track');
+const Artist = require('../models/Artist');
+const User = require('../models/User');
 const { requireUser } = require('../middleware/auth');
+const cfg = require('../utils/payoutConfig');
 
-// POST /api/streams/log
-// Called by the app after 30 seconds of play — counts as a valid stream
-router.post('/log', requireUser, async (req, res) => {
+const isId = (v) => mongoose.isValidObjectId(v);
+const dayKey = (d) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+// POST /api/streams/start   { trackId, source? }   header x-device-id (optional)
+// Call when playback starts. A phone plays one thing at a time, so any
+// other open session for this listener is closed right now.
+router.post('/start', requireUser, async (req, res) => {
   try {
-    const { trackId, durationPlayedSeconds } = req.body;
+    const { trackId, source } = req.body || {};
+    if (!isId(trackId)) return res.status(400).json({ error: 'trackId required' });
 
     const track = await Track.findById(trackId);
     if (!track || !track.isPublished) return res.status(404).json({ error: 'Track not found' });
 
-    // Only count if user played at least 30 seconds
+    const now = new Date();
+    await PlaySession.updateMany(
+      { userId: req.user.userId, status: 'open' },
+      { $set: { status: 'superseded', endedAt: now } }
+    );
+
+    const session = await PlaySession.create({
+      userId: req.user.userId,
+      trackId: track._id,
+      artistId: track.artistId,
+      deviceId: String(req.headers['x-device-id'] || '').slice(0, 100),
+      source: ['direct', 'reel', 'share'].includes(source) ? source : 'direct',
+      startedAt: now,
+    });
+
+    res.json({ sessionId: session._id });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to start stream' });
+  }
+});
+
+// Decide whether a finished play earns money, and why not if it doesn't.
+async function decidePayment({ userId, track, artist, creditedSeconds, now }) {
+  const minSeconds = cfg.MIN_SECONDS[track.type] ?? 30;
+  if (creditedSeconds < minSeconds) return { paid: false, reason: 'too_short' };
+
+  // Creator streaming their own content
+  const user = await User.findById(userId).select('phoneNumber');
+  if (user && artist && user.phoneNumber === artist.phoneNumber) {
+    return { paid: false, reason: 'self_stream' };
+  }
+
+  // Only the first stream (or first per day) pays
+  const repeatQuery = { userId, trackId: track._id, paid: true };
+  if (!cfg.PAY_ONLY_FIRST_STREAM) repeatQuery.day = dayKey(now);
+  if (await StreamEvent.exists(repeatQuery)) return { paid: false, reason: 'repeat_stream' };
+
+  // Daily cap per listener
+  const [today] = await StreamEvent.aggregate([
+    { $match: { userId: new mongoose.Types.ObjectId(userId), day: dayKey(now), paid: true } },
+    { $group: { _id: null, s: { $sum: '$paidSeconds' } } },
+  ]);
+  const usedToday = today?.s || 0;
+  if (usedToday >= cfg.DAILY_PAID_SECONDS_CAP) return { paid: false, reason: 'daily_cap' };
+
+  return { paid: true, paidSeconds: Math.min(creditedSeconds, cfg.DAILY_PAID_SECONDS_CAP - usedToday) };
+}
+
+// POST /api/streams/end   { sessionId, durationPlayedSeconds }
+// Call when playback stops, finishes, or the user skips.
+router.post('/end', requireUser, async (req, res) => {
+  try {
+    const { sessionId, durationPlayedSeconds } = req.body || {};
+    if (!isId(sessionId)) return res.status(400).json({ error: 'sessionId required' });
+
+    const session = await PlaySession.findOne({ _id: sessionId, userId: req.user.userId });
+    if (!session) return res.status(404).json({ error: 'Session not found' });
+    if (session.status === 'ended') return res.status(409).json({ error: 'Session already ended' });
+
+    const now = new Date();
+    const endedAt = session.status === 'superseded' ? session.endedAt : now;
+    const track = await Track.findById(session.trackId);
+    const artist = await Artist.findById(session.artistId).select('phoneNumber');
+
+    // The server's clock is the truth: you cannot play longer than real time passed,
+    // longer than the track itself, or longer than a session is allowed to live.
+    const reported = Math.max(0, Number(durationPlayedSeconds) || 0);
+    const elapsed = (endedAt - session.startedAt) / 1000 + cfg.CLOCK_GRACE_SECONDS;
+    let credited = Math.min(reported, elapsed, cfg.MAX_SESSION_SECONDS);
+    if (track?.durationSeconds > 0) credited = Math.min(credited, track.durationSeconds);
+    credited = Math.floor(credited);
+
+    session.status = 'ended';
+    session.endedAt = endedAt;
+    await session.save();
+
+    const decision = track
+      ? await decidePayment({ userId: req.user.userId, track, artist, creditedSeconds: credited, now })
+      : { paid: false, reason: 'unverified' };
+
+    // Too-short plays are not stored at all (same as before)
+    if (decision.reason === 'too_short') {
+      return res.json({ logged: false, paid: false, reason: 'too_short' });
+    }
+
+    await StreamEvent.create({
+      userId: req.user.userId,
+      trackId: session.trackId,
+      artistId: session.artistId,
+      contentType: track.type,
+      sessionId: session._id,
+      deviceId: session.deviceId,
+      source: session.source,
+      durationPlayedSeconds: reported,
+      creditedSeconds: credited,
+      paid: decision.paid,
+      paidSeconds: decision.paid ? decision.paidSeconds : 0,
+      unpaidReason: decision.paid ? null : decision.reason,
+      streamedAt: now,
+    });
+
+    await Track.findByIdAndUpdate(session.trackId, { $inc: { totalStreams: 1 } });
+    await Artist.findByIdAndUpdate(session.artistId, { $inc: { totalStreams: 1 } });
+
+    res.json({ logged: true, paid: decision.paid, reason: decision.paid ? null : decision.reason });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to end stream' });
+  }
+});
+
+// POST /api/streams/log   (OLD — kept so the current app doesn't break)
+// No server-side timing, so these plays are recorded for stats but never paid.
+// Remove once the app uses /start and /end.
+router.post('/log', requireUser, async (req, res) => {
+  try {
+    const { trackId, durationPlayedSeconds } = req.body || {};
+    if (!isId(trackId)) return res.status(400).json({ error: 'trackId required' });
+    const track = await Track.findById(trackId);
+    if (!track || !track.isPublished) return res.status(404).json({ error: 'Track not found' });
     if (!durationPlayedSeconds || durationPlayedSeconds < 30) {
       return res.status(400).json({ error: 'Minimum 30 seconds required to count as a stream' });
     }
-
-    // Log the stream event
     await StreamEvent.create({
       userId: req.user.userId,
       trackId: track._id,
       artistId: track.artistId,
+      contentType: track.type,
       durationPlayedSeconds,
+      creditedSeconds: 0,
+      paid: false,
+      unpaidReason: 'unverified',
     });
-
-    // Increment stream count on track and artist
     await Track.findByIdAndUpdate(trackId, { $inc: { totalStreams: 1 } });
-    await require('../models/Artist').findByIdAndUpdate(track.artistId, { $inc: { totalStreams: 1 } });
-
-    res.json({ logged: true });
+    await Artist.findByIdAndUpdate(track.artistId, { $inc: { totalStreams: 1 } });
+    res.json({ logged: true, paid: false, reason: 'unverified' });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to log stream' });
   }
 });
 
-// GET /api/streams/weekly-summary
-// User's personalised weekly summary
+// GET /api/streams/weekly-summary — listener's own week (all plays, paid or not)
 router.get('/weekly-summary', requireUser, async (req, res) => {
   try {
     const oneWeekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-
     const events = await StreamEvent.find({
       userId: req.user.userId,
       streamedAt: { $gte: oneWeekAgo },
     }).populate('trackId', 'title coverArtUrl').populate('artistId', 'name');
 
-    // Top 5 tracks by stream count
-    const trackCounts = {};
-    events.forEach(e => {
-      const id = e.trackId?._id?.toString();
-      if (id) trackCounts[id] = (trackCounts[id] || { count: 0, track: e.trackId });
-      if (id) trackCounts[id].count++;
-    });
-    const topTracks = Object.values(trackCounts)
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 5);
+    const tally = (keyFn, itemFn) => {
+      const m = {};
+      events.forEach((e) => {
+        const id = keyFn(e);
+        if (!id) return;
+        m[id] = m[id] || { count: 0, item: itemFn(e) };
+        m[id].count++;
+      });
+      return Object.values(m).sort((a, b) => b.count - a.count);
+    };
 
-    // Most played artist
-    const artistCounts = {};
-    events.forEach(e => {
-      const id = e.artistId?._id?.toString();
-      if (id) artistCounts[id] = (artistCounts[id] || { count: 0, artist: e.artistId });
-      if (id) artistCounts[id].count++;
-    });
-    const topArtist = Object.values(artistCounts).sort((a, b) => b.count - a.count)[0] || null;
-
-    // Total listening time
-    const totalSeconds = events.reduce((sum, e) => sum + (e.durationPlayedSeconds || 0), 0);
-    const totalMinutes = Math.round(totalSeconds / 60);
+    const topTracks = tally((e) => e.trackId?._id?.toString(), (e) => e.trackId)
+      .slice(0, 5)
+      .map((t) => ({ count: t.count, track: t.item }));
+    const topArtist = tally((e) => e.artistId?._id?.toString(), (e) => e.artistId)[0]?.item || null;
+    const totalSeconds = events.reduce(
+      (sum, e) => sum + (e.creditedSeconds || e.durationPlayedSeconds || 0), 0
+    );
 
     res.json({
       totalStreams: events.length,
-      totalMinutes,
+      totalMinutes: Math.round(totalSeconds / 60),
       topTracks,
-      topArtist: topArtist?.artist || null,
+      topArtist,
     });
   } catch (err) {
+    console.error(err);
     res.status(500).json({ error: 'Failed to generate weekly summary' });
   }
 });
