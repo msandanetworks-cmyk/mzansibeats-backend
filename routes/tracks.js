@@ -2,6 +2,8 @@ const express = require('express');
 const router = express.Router();
 const mongoose = require('mongoose');
 const Track = require('../models/Track');
+const Artist = require('../models/Artist');
+const Reel = require('../models/Reel');
 const { requireUser, requireArtist } = require('../middleware/auth');
 const storage = require('../utils/storage');
 
@@ -107,8 +109,15 @@ router.post('/', requireArtist, async (req, res) => {
       }
     }
 
+    const me = await Artist.findById(artistId).select('samroMember capassoMember');
+    const societyMember = !!(me?.samroMember || me?.capassoMember);
+    if (societyMember) {
+      reviewNote = (reviewNote ? reviewNote + '. ' : '') + 'Creator is a SAMRO/CAPASSO member: needs society licence before publishing';
+    }
+
     const track = await Track.create({
       artistId,
+      societyMember,
       title: String(b.title).trim(),
       type,
       genre: b.genre || (type === 'track' ? undefined : 'Other'),
@@ -130,6 +139,41 @@ router.post('/', requireArtist, async (req, res) => {
     if (err.name === 'ValidationError') return res.status(400).json({ error: err.message });
     console.error(err);
     res.status(500).json({ error: 'Failed to save upload' });
+  }
+});
+
+// GET /api/tracks/:id/preview — creator listens to their OWN upload (any status), e.g. to pick a reel clip
+router.get('/:id/preview', requireArtist, async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Not found' });
+    const t = await Track.findOne({ _id: req.params.id, artistId: req.artist.artistId });
+    if (!t) return res.status(404).json({ error: 'Not found' });
+    const previewUrl = t.audioKey ? await storage.signedReadUrl(t.audioKey, 60 * 60) : t.audioUrl;
+    res.json({ previewUrl, durationSeconds: t.durationSeconds, type: t.type });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load preview' });
+  }
+});
+
+// DELETE /api/tracks/:id — creator removes their own upload while it is pending or rejected.
+// Live (published) items are kept so play and payout history stays intact; ask support to take one down.
+router.delete('/:id', requireArtist, async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Not found' });
+    const t = await Track.findOne({ _id: req.params.id, artistId: req.artist.artistId });
+    if (!t) return res.status(404).json({ error: 'Not found' });
+    if (t.status === 'published') {
+      return res.status(409).json({ error: 'This item is live. Contact MzansiBeats support to take it down.' });
+    }
+    await Track.deleteOne({ _id: t._id });
+    await Reel.deleteMany({ trackId: t._id });
+    for (const key of [t.audioKey, t.coverKey]) {
+      try { await storage.deleteFile(key); } catch (e) { console.error('delete file', key, e.message); }
+    }
+    res.json({ deleted: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to delete' });
   }
 });
 

@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
 const Artist = require('../models/Artist');
+const { requireArtist } = require('../middleware/auth');
 
 const PHONE_RE = /^\+27[0-9]{9}$/;
 const PIN_RE = /^\d{4}$/;
@@ -83,6 +84,30 @@ router.post('/login', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Login failed' });
+  }
+});
+
+// POST /api/artist-auth/change-pin  { oldPin, newPin }  (creator)
+router.post('/change-pin', requireArtist, async (req, res) => {
+  try {
+    const { oldPin, newPin } = req.body || {};
+    if (!newPin || !PIN_RE.test(String(newPin))) return res.status(400).json({ error: 'New PIN must be exactly 4 digits' });
+    const artist = await Artist.findById(req.artist.artistId);
+    if (!artist) return res.status(404).json({ error: 'Account not found' });
+    if (artist.isLocked()) return lockedResponse(res, artist);
+    if (!(await artist.checkPin(String(oldPin || '')))) {
+      await registerFailure(artist);
+      if (artist.isLocked()) return lockedResponse(res, artist);
+      return res.status(401).json({ error: 'Incorrect current PIN' });
+    }
+    artist.pin = String(newPin);
+    artist.failedPinAttempts = 0;
+    artist.lockUntil = undefined;
+    await artist.save();
+    res.json({ message: 'PIN updated' });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to change PIN' });
   }
 });
 

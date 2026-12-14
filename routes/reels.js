@@ -40,6 +40,26 @@ router.get('/', requireUser, async (req, res) => {
   }
 });
 
+// GET /api/reels/mine — creator's own reels with their numbers (creator)
+router.get('/mine', requireArtist, async (req, res) => {
+  try {
+    const reels = await Reel.find({ artistId: req.artist.artistId })
+      .populate('trackId', 'title type status')
+      .sort({ createdAt: -1 });
+    res.json(reels);
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load your reels' });
+  }
+});
+
+// DELETE /api/reels/:id — creator removes one of their reels
+router.delete('/:id', requireArtist, async (req, res) => {
+  if (!isId(req.params.id)) return res.status(404).json({ error: 'Not found' });
+  const r = await Reel.findOneAndDelete({ _id: req.params.id, artistId: req.artist.artistId });
+  if (!r) return res.status(404).json({ error: 'Not found' });
+  res.json({ deleted: true });
+});
+
 // POST /api/reels/:id/view — count a view (stats only)
 router.post('/:id/view', requireUser, async (req, res) => {
   if (!isId(req.params.id)) return res.status(400).json({ error: 'Bad id' });

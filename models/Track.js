@@ -40,6 +40,9 @@ const trackSchema = new mongoose.Schema({
   originalTrackId: { type: mongoose.Schema.Types.ObjectId, ref: 'Track', default: null }, // set if found to be a copy
   audioFingerprint: { type: String, default: '', index: true }, // for a future sound-matching check
 
+  // Creator said they are a SAMRO or CAPASSO member when uploading (needs society licence to go public)
+  societyMember: { type: Boolean, default: false },
+
   // Every upload is checked by staff before going live
   status: { type: String, enum: ['pending', 'published', 'rejected'], default: 'pending', index: true },
   reviewNote: { type: String, default: '' }, // reason shown to the creator if rejected / flagged

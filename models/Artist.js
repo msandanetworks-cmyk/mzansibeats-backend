@@ -22,6 +22,11 @@ const artistSchema = new mongoose.Schema({
   bankName: { type: String, default: '' },
   bankAccountHolder: { type: String, default: '' },
 
+  // Songwriting rights: members have given SAMRO / CAPASSO the right to license their compositions.
+  // null = not answered yet. MzansiBeats needs society licences before members' music can go public.
+  samroMember: { type: Boolean, default: null },
+  capassoMember: { type: Boolean, default: null },
+
   // Set by MzansiBeats staff after checking ID + bank account match
   verificationStatus: {
     type: String,
