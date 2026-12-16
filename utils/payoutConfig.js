@@ -19,6 +19,16 @@ module.exports = {
   VAT_RATE: 0.15,            // set to 0 if Emnothweni is not VAT-registered — confirm with finance
   APP_STORE_FEE_RATE: 0.15,  // deducted only for purchases made through Google Play / App Store
 
+  // ---- Paying creators ----
+  // Creators are only paid once their unpaid total reaches this amount (bank fees make tiny EFTs pointless).
+  // Smaller amounts are kept and added to the next month — nothing is lost.
+  MIN_PAYOUT_RAND: 50,
+  // Universal branch codes for the bank payment file. Check with your bank before the first run.
+  BRANCH_CODES: {
+    'Absa': '632005', 'African Bank': '430000', 'Capitec': '470010', 'Discovery Bank': '679000',
+    'FNB': '250655', 'Investec': '580105', 'Nedbank': '198765', 'Standard Bank': '051001', 'TymeBank': '678910',
+  },
+
   // ---- Fair-play rules ----
   // Minimum seconds actually played before a stream counts at all
   MIN_SECONDS: { track: 30, podcast: 60, video: 60 },

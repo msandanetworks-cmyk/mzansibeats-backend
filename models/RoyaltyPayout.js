@@ -16,10 +16,11 @@ const royaltyPayoutSchema = new mongoose.Schema({
 
   status: {
     type: String,
-    enum: ['pending', 'on_hold', 'paid', 'failed'],
+    enum: ['pending', 'on_hold', 'processing', 'paid', 'failed'],
     default: 'pending',
   },
   holdReasons: [{ type: String }],
+  batchId: { type: mongoose.Schema.Types.ObjectId, ref: 'PayoutBatch', default: null }, // set while in a bank file
   paidAt: { type: Date },
   createdAt: { type: Date, default: Date.now },
 });
