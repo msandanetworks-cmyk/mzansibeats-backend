@@ -21,7 +21,7 @@ const purchaseSchema = new mongoose.Schema({
 
   startsAt: { type: Date, required: true, index: true },
   endsAt: { type: Date, required: true, index: true },
-  settledMonth: { type: String, default: null, index: true }, // "YYYY-MM" once paid out
+  settledMonth: { type: String, default: null }, // no longer used: each month now pays its own part of a Ticket
   createdAt: { type: Date, default: Date.now },
 });
 

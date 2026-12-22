@@ -1,4 +1,6 @@
 require('dotenv').config();
+// Months and days follow South African time (plays at 00:30 on the 1st belong to the new month)
+process.env.TZ = process.env.TZ || 'Africa/Johannesburg';
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
